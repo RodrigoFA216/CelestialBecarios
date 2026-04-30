@@ -1,7 +1,7 @@
-DROP TABLE IF EXISTS task_updates CASCADE;
 DROP TABLE IF EXISTS tasks CASCADE;
+DROP TABLE IF EXISTS work_sessions CASCADE;
+DROP TABLE IF EXISTS leaders CASCADE;
 DROP TABLE IF EXISTS project_assignments CASCADE;
-DROP TABLE IF EXISTS time_entries CASCADE;
 DROP TABLE IF EXISTS projects CASCADE;
 DROP TABLE IF EXISTS branches CASCADE;
 DROP TABLE IF EXISTS app_users CASCADE;
@@ -13,7 +13,7 @@ CREATE TABLE app_users (
   password TEXT NOT NULL,
   email TEXT NOT NULL UNIQUE,
   role TEXT NOT NULL CHECK (role IN ('admin', 'intern')),
-  created_at TIMESTAMP NOT NULL DEFAULT NOW()
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE branches (
@@ -22,13 +22,19 @@ CREATE TABLE branches (
   name TEXT NOT NULL
 );
 
+CREATE TABLE leaders (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  priority INTEGER NOT NULL UNIQUE
+);
+
 CREATE TABLE projects (
   id SERIAL PRIMARY KEY,
   name TEXT NOT NULL,
   description TEXT NOT NULL,
   branch_id INTEGER NOT NULL REFERENCES branches(id) ON DELETE CASCADE,
   parent_project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
-  created_at TIMESTAMP NOT NULL DEFAULT NOW()
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE project_assignments (
@@ -36,24 +42,25 @@ CREATE TABLE project_assignments (
   project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   user_id INTEGER NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
   assigned_by_user_id INTEGER REFERENCES app_users(id) ON DELETE SET NULL,
-  assigned_at TIMESTAMP NOT NULL DEFAULT NOW(),
+  assigned_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (project_id, user_id)
 );
 
-CREATE TABLE time_entries (
+CREATE TABLE work_sessions (
   id SERIAL PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
-  entry_date DATE NOT NULL,
-  hours NUMERIC(4,1) NOT NULL CHECK (hours > 0 AND hours <= 24),
-  created_at TIMESTAMP NOT NULL DEFAULT NOW(),
-  UNIQUE (user_id, entry_date)
+  check_in_at TIMESTAMPTZ NOT NULL,
+  check_out_at TIMESTAMPTZ,
+  duration_seconds INTEGER,
+  submitted BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE tasks (
   id SERIAL PRIMARY KEY,
   project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   assignee_user_id INTEGER NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
-  leader_user_id INTEGER NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+  leader_id INTEGER NOT NULL REFERENCES leaders(id) ON DELETE RESTRICT,
   created_by_user_id INTEGER NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
   title TEXT NOT NULL,
   details TEXT NOT NULL DEFAULT '',
@@ -62,9 +69,9 @@ CREATE TABLE tasks (
   reassignment_reason TEXT,
   admin_close_notes TEXT,
   stars INTEGER CHECK (stars >= 1 AND stars <= 5),
-  opened_at TIMESTAMP NOT NULL DEFAULT NOW(),
-  closure_requested_at TIMESTAMP,
-  closed_at TIMESTAMP
+  opened_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  closure_requested_at TIMESTAMPTZ,
+  closed_at TIMESTAMPTZ
 );
 
 INSERT INTO app_users (name, username, password, email, role) VALUES
@@ -83,6 +90,23 @@ INSERT INTO branches (slug, name) VALUES
   ('matria', 'Matria'),
   ('computer-vision', 'Computer Vision'),
   ('demos', 'Demos');
+
+INSERT INTO leaders (name, priority) VALUES
+  ('Itzul', 1),
+  ('Abelardo', 2),
+  ('Jhonathan', 3),
+  ('Juan Camacho', 4),
+  ('Rodrigo', 5),
+  ('Sergio', 6),
+  ('Adrian', 7),
+  ('Selene', 8),
+  ('David', 9),
+  ('Camila', 10),
+  ('Pedro', 11),
+  ('Daniela', 12),
+  ('Alma', 13),
+  ('Luis', 14),
+  ('Carlos', 15);
 
 INSERT INTO projects (name, description, branch_id, parent_project_id)
 SELECT 'Matria AI', 'Subproyecto principal de Matria orientado a AI.', b.id, NULL
@@ -103,7 +127,7 @@ SELECT 'Arconte', 'Proyecto padre de vision computacional.', b.id, NULL
 FROM branches b WHERE b.slug = 'computer-vision';
 
 INSERT INTO projects (name, description, branch_id, parent_project_id)
-SELECT 'Faces', 'Hijo de Arconte enfocado en rostros.', b.id, p.id
+SELECT 'Faces', 'Subproyecto backend y analitica sobre Arconte.', b.id, p.id
 FROM branches b JOIN projects p ON p.name = 'Arconte'
 WHERE b.slug = 'computer-vision';
 
@@ -121,155 +145,94 @@ INSERT INTO projects (name, description, branch_id, parent_project_id)
 SELECT 'Lyra', 'Demo de un agente codificador general.', b.id, NULL
 FROM branches b WHERE b.slug = 'demos';
 
-INSERT INTO project_assignments (project_id, user_id, assigned_by_user_id, assigned_at)
-SELECT p.id, u.id, admin_user.id, NOW() - INTERVAL '10 day'
-FROM projects p
-JOIN app_users u ON u.username = CASE p.name
-  WHEN 'Matria AI' THEN 'tania.becerra'
-  WHEN 'Target Max' THEN 'brayan.espinoza'
-  WHEN 'Pleiades' THEN 'gerardo.vichis'
-  WHEN 'Arconte' THEN 'jorge.lopez'
-  WHEN 'Faces' THEN 'gael.alarcon'
-  WHEN 'PPISP' THEN 'litzy.reyes'
-  WHEN 'Sedna' THEN 'luis.rocha'
-  WHEN 'Lyra' THEN 'pamela.martinez'
-END
-JOIN app_users admin_user ON admin_user.username = 'admin';
+INSERT INTO projects (name, description, branch_id, parent_project_id)
+SELECT 'Talent Graph', 'Proyecto enfocado en frontend y analitica de talento.', b.id, NULL
+FROM branches b WHERE b.slug = 'demos';
 
 INSERT INTO project_assignments (project_id, user_id, assigned_by_user_id, assigned_at)
-SELECT p.id, u.id, admin_user.id, NOW() - INTERVAL '6 day'
-FROM projects p
-JOIN app_users u ON u.username = 'brenda.angeles'
+SELECT p.id, u.id, admin_user.id, NOW() - INTERVAL '8 day'
+FROM app_users u
 JOIN app_users admin_user ON admin_user.username = 'admin'
-WHERE p.name = 'Matria AI';
-
-INSERT INTO time_entries (user_id, entry_date, hours)
-SELECT u.id, CURRENT_DATE - INTERVAL '4 day', 4 + ((ROW_NUMBER() OVER (ORDER BY u.id)) % 3)
-FROM app_users u
-WHERE u.role = 'intern';
-
-INSERT INTO time_entries (user_id, entry_date, hours)
-SELECT u.id, CURRENT_DATE - INTERVAL '3 day', 5 + ((ROW_NUMBER() OVER (ORDER BY u.id)) % 3)
-FROM app_users u
-WHERE u.role = 'intern';
-
-INSERT INTO time_entries (user_id, entry_date, hours)
-SELECT u.id, CURRENT_DATE - INTERVAL '2 day', 6 + ((ROW_NUMBER() OVER (ORDER BY u.id)) % 3)
-FROM app_users u
-WHERE u.role = 'intern';
-
-INSERT INTO time_entries (user_id, entry_date, hours)
-SELECT u.id, CURRENT_DATE - INTERVAL '1 day', 4 + ((ROW_NUMBER() OVER (ORDER BY u.id)) % 4)
-FROM app_users u
-WHERE u.role = 'intern';
-
-INSERT INTO tasks (
-  project_id,
-  assignee_user_id,
-  leader_user_id,
-  created_by_user_id,
-  title,
-  details,
-  status,
-  completion_summary,
-  admin_close_notes,
-  stars,
-  opened_at,
-  closure_requested_at,
-  closed_at
-)
-SELECT p.id, u.id, admin_user.id, admin_user.id,
-  CASE p.name
-    WHEN 'Matria AI' THEN 'Afinar flujo base del dashboard'
-    WHEN 'Target Max' THEN 'Preparar pipeline de validacion'
-    WHEN 'Pleiades' THEN 'Documentar avances tecnicos'
-    WHEN 'Arconte' THEN 'Actualizar inferencia principal'
-    WHEN 'Faces' THEN 'Curar dataset de rostros'
-    WHEN 'PPISP' THEN 'Revisar integracion con APIs'
-    WHEN 'Sedna' THEN 'Analizar resultados de pruebas'
-    WHEN 'Lyra' THEN 'Preparar demo navegable'
-  END,
-  'Tarea inicial asignada por el administrador.',
-  'closed',
-  'Se completo la primera iteracion y se entrego resumen al administrador.',
-  'Cierre validado y aprobado.',
-  4 + ((ROW_NUMBER() OVER (ORDER BY u.id)) % 2),
-  NOW() - INTERVAL '9 day',
-  NOW() - INTERVAL '7 day',
-  NOW() - INTERVAL '6 day'
-FROM projects p
-JOIN app_users u ON u.username = CASE p.name
-  WHEN 'Matria AI' THEN 'tania.becerra'
-  WHEN 'Target Max' THEN 'brayan.espinoza'
-  WHEN 'Pleiades' THEN 'gerardo.vichis'
-  WHEN 'Arconte' THEN 'jorge.lopez'
-  WHEN 'Faces' THEN 'gael.alarcon'
-  WHEN 'PPISP' THEN 'litzy.reyes'
-  WHEN 'Sedna' THEN 'luis.rocha'
-  WHEN 'Lyra' THEN 'pamela.martinez'
+JOIN projects p ON p.name = CASE u.username
+  WHEN 'gerardo.vichis' THEN 'Talent Graph'
+  WHEN 'jorge.lopez' THEN 'Target Max'
+  WHEN 'tania.becerra' THEN 'Arconte'
+  WHEN 'brayan.espinoza' THEN 'Target Max'
+  WHEN 'brenda.angeles' THEN 'Arconte'
+  WHEN 'gael.alarcon' THEN 'Arconte'
+  WHEN 'litzy.reyes' THEN 'Arconte'
+  WHEN 'luis.rocha' THEN 'Arconte'
+  WHEN 'pamela.martinez' THEN 'Arconte'
 END
-JOIN app_users admin_user ON admin_user.username = 'admin';
+WHERE u.role = 'intern';
+
+INSERT INTO work_sessions (user_id, check_in_at, check_out_at, duration_seconds, submitted)
+SELECT u.id,
+  NOW() - INTERVAL '6 day' - make_interval(secs => duration.seconds_value),
+  NOW() - INTERVAL '6 day',
+  duration.seconds_value,
+  TRUE
+FROM app_users u
+JOIN (
+  VALUES
+    ('gerardo.vichis', 14 * 3600 + 54 * 60),
+    ('jorge.lopez', 65 * 3600 + 5 * 60),
+    ('tania.becerra', 97 * 3600 + 25 * 60),
+    ('brayan.espinoza', 101 * 3600 + 25 * 60),
+    ('brenda.angeles', 40 * 3600 + 53 * 60),
+    ('gael.alarcon', 80 * 3600 + 30 * 60),
+    ('litzy.reyes', 92 * 3600 + 18 * 60),
+    ('luis.rocha', 73 * 3600 + 38 * 60),
+    ('pamela.martinez', 79 * 3600 + 33 * 60)
+) AS duration(username, seconds_value) ON duration.username = u.username;
 
 INSERT INTO tasks (
   project_id,
   assignee_user_id,
-  leader_user_id,
+  leader_id,
   created_by_user_id,
   title,
   details,
   status,
   opened_at
 )
-SELECT p.id, u.id, admin_user.id, admin_user.id,
+SELECT p.id, u.id, l.id, admin_user.id,
   CASE u.username
-    WHEN 'tania.becerra' THEN 'Definir backlog de Matria'
-    WHEN 'brayan.espinoza' THEN 'Medir precision de Target Max'
-    WHEN 'gerardo.vichis' THEN 'Preparar reporte ejecutivo'
-    WHEN 'jorge.lopez' THEN 'Limpiar errores del modelo Arconte'
-    WHEN 'gael.alarcon' THEN 'Etiquetar nuevas muestras'
-    WHEN 'litzy.reyes' THEN 'Conectar PPISP con dashboard'
-    WHEN 'luis.rocha' THEN 'Revisar indicadores de Sedna'
-    WHEN 'pamela.martinez' THEN 'Pulir demo de Lyra'
-    WHEN 'brenda.angeles' THEN 'Soporte de analisis transversal'
+    WHEN 'gerardo.vichis' THEN 'Frontend'
+    WHEN 'jorge.lopez' THEN 'QA'
+    WHEN 'tania.becerra' THEN 'QA'
+    WHEN 'brayan.espinoza' THEN 'Frontend'
+    WHEN 'brenda.angeles' THEN 'QA'
+    WHEN 'gael.alarcon' THEN 'Backend Faces'
+    WHEN 'litzy.reyes' THEN 'Backend Faces'
+    WHEN 'luis.rocha' THEN 'Backend'
+    WHEN 'pamela.martinez' THEN 'Backend'
   END,
-  'Tarea activa en curso dentro del dashboard.',
+  'Tarea activa cargada desde el estado actual del equipo.',
   'active',
   NOW() - INTERVAL '2 day'
 FROM app_users u
 JOIN app_users admin_user ON admin_user.username = 'admin'
-LEFT JOIN projects p ON p.name = CASE u.username
-  WHEN 'tania.becerra' THEN 'Matria AI'
+JOIN projects p ON p.name = CASE u.username
+  WHEN 'gerardo.vichis' THEN 'Talent Graph'
+  WHEN 'jorge.lopez' THEN 'Target Max'
+  WHEN 'tania.becerra' THEN 'Arconte'
   WHEN 'brayan.espinoza' THEN 'Target Max'
-  WHEN 'gerardo.vichis' THEN 'Pleiades'
-  WHEN 'jorge.lopez' THEN 'Arconte'
-  WHEN 'gael.alarcon' THEN 'Faces'
-  WHEN 'litzy.reyes' THEN 'PPISP'
-  WHEN 'luis.rocha' THEN 'Sedna'
-  WHEN 'pamela.martinez' THEN 'Lyra'
-  WHEN 'brenda.angeles' THEN 'Matria AI'
+  WHEN 'brenda.angeles' THEN 'Arconte'
+  WHEN 'gael.alarcon' THEN 'Arconte'
+  WHEN 'litzy.reyes' THEN 'Arconte'
+  WHEN 'luis.rocha' THEN 'Arconte'
+  WHEN 'pamela.martinez' THEN 'Arconte'
+END
+JOIN leaders l ON l.name = CASE u.username
+  WHEN 'gerardo.vichis' THEN 'Selene'
+  WHEN 'jorge.lopez' THEN 'Itzul'
+  WHEN 'tania.becerra' THEN 'Adrian'
+  WHEN 'brayan.espinoza' THEN 'Camila'
+  WHEN 'brenda.angeles' THEN 'Adrian'
+  WHEN 'gael.alarcon' THEN 'Rodrigo'
+  WHEN 'litzy.reyes' THEN 'Rodrigo'
+  WHEN 'luis.rocha' THEN 'Sergio'
+  WHEN 'pamela.martinez' THEN 'Sergio'
 END
 WHERE u.role = 'intern';
-
-INSERT INTO tasks (
-  project_id,
-  assignee_user_id,
-  leader_user_id,
-  created_by_user_id,
-  title,
-  details,
-  status,
-  completion_summary,
-  opened_at,
-  closure_requested_at
-)
-SELECT p.id, u.id, admin_user.id, u.id,
-  'Solicitud de cierre pendiente',
-  'Trabajo autogestionado por el becario y enviado a revision.',
-  'pending_closure',
-  'Se integraron cambios, pruebas y documentacion breve.',
-  NOW() - INTERVAL '3 day',
-  NOW() - INTERVAL '3 hour'
-FROM app_users u
-JOIN app_users admin_user ON admin_user.username = 'admin'
-JOIN projects p ON p.name = 'Matria AI'
-WHERE u.username = 'brenda.angeles';
